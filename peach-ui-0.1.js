@@ -1,8 +1,8 @@
-// Peach UI 0.1.3 — Lampa TV. No external dependencies.
+// Peach UI 0.1.4 — Lampa TV. No external dependencies.
 (function(w,d){
 'use strict';
 if(w.PeachUI)return;
-var api=w.PeachUI={version:'0.1.3'}, L,$,C,root,screen,style,paused=false;
+var api=w.PeachUI={version:'0.1.4'}, L,$,C,root,screen,style,paused=false;
 var paths={"home":"M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z","next":"M8 4l8 8-8 8","play":"M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z","plus":"M12 3v18M3 12h18","info":"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3","search":"M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6","movie":"M2 4h20v16H2ZM6 4v16M18 4v16M2 9h4M2 15h4M18 9h4M18 15h4","tv":"M2 5h20v13H2ZM8 22h8","heart":"M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z","history":"M2 11a10 10 0 1 1 2 7M2 5v6h6M12 7v6l4 2","settings":"M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z","list":"M3 5h18M3 12h18M3 19h18","star":"M12 2l3 7 7 .5-5.3 5 1.8 7L12 18l-6.5 3.5 1.8-7-5.3-5L9 9Z","check":"M3 12l6 6L21 5"};
 function svg(k){
  return '<svg viewBox="0 0 24 24" fill="'+(k==='home'||k==='play'?'currentColor':'none')+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[k]||paths.list)+'"/></svg>';
@@ -231,12 +231,19 @@ function failed(e){
  close();if(enabled()==='peach_ui')C.toggle('content');
  failure('не удалось открыть главную',e)
 }
+function homeController(mode){
+ return mode==='content'||mode==='main'||mode==='items_line';
+}
 function refresh(){
  var a=active();
  if(a.component!=='main'){paused=false;close();return}
  if(root||paused||!api.enabled)return;
  var mode=enabled();
- if(mode&&mode!=='content'&&mode!=='main'&&mode!=='peach_ui'){if(tries++<10)timer=w.setTimeout(refresh,400);return}
+ if(mode&&!homeController(mode)&&mode!=='peach_ui'){
+ if(tries++<10)timer=w.setTimeout(refresh,400);
+ else if(w.console)w.console.warn('Peach UI '+api.version+' — ожидание главной',mode);
+ return
+ }
  try{
  var model=readData(a);
  if(!model.hot.length&&tries++<6){timer=w.setTimeout(refresh,400);return}
@@ -244,7 +251,7 @@ function refresh(){
  var done=false;
  function fallback(data){
  if(done||root||paused||!api.enabled||active().component!=='main'||active().activity!==a.activity)return;
- if(enabled()&&enabled()!=='content'&&enabled()!=='main')return;
+ var current=enabled();if(current&&!homeController(current))return;
  done=true;model.hot=unique(list(data&&data.results));
  model.shows=model.hot.filter(tv);
  try{build(a,model)}catch(e){failed(e)}
@@ -272,9 +279,9 @@ function init(){
  if(e.type==='start'&&e.component==='main')paused=false;
  if(e.type==='start'||e.type==='active'||e.type==='complite'||e.type==='complete'||e.type==='end'||e.type==='destroy')schedule()
  });
- // Lampa restarts content after loading the main feed and after closing menus.
+ // On TV, Lampa switches from content to items_line inside the content toggle.
  if(C.listener&&C.listener.follow)C.listener.follow('toggle',function(e){
- if(e&&e.name==='content'&&api.enabled&&!paused&&!root&&active().component==='main')schedule()
+ if(e&&homeController(e.name)&&api.enabled&&!paused&&!root&&active().component==='main')schedule()
  });
  L.Listener.follow('full',onFull);
  if(L.Listener.on)L.Listener.on('state:changed',function(e){
