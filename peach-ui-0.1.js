@@ -1,8 +1,10 @@
-// Peach UI 0.1.8 — Lampa TV. Lampa artwork with optional catalog fallbacks.
+// Peach UI 0.1.9 — Lampa TV. Lampa artwork with optional catalog fallbacks.
 (function(w,d){
 'use strict';
 if(w.PeachUI)return;
-var api=w.PeachUI={version:'0.1.8'}, L,$,C,root,screen,style,paused=false;
+var api=w.PeachUI={version:'0.1.9'}, L,$,C,root,screen,style,paused=false;
+var scriptUrl=(d.currentScript&&d.currentScript.src||'').split(/[?#]/)[0].replace(/^https?:/,'');
+var stopResume,returnFromPlayer;
 var paths={"home":"M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z","next":"M8 4l8 8-8 8","play":"M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z","plus":"M12 3v18M3 12h18","info":"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3","search":"M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6","movie":"M2 4h20v16H2ZM6 4v16M18 4v16M2 9h4M2 15h4M18 9h4M18 15h4","tv":"M2 5h20v13H2ZM8 22h8","heart":"M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z","history":"M2 11a10 10 0 1 1 2 7M2 5v6h6M12 7v6l4 2","settings":"M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z","list":"M3 5h18M3 12h18M3 19h18","star":"M12 2l3 7 7 .5-5.3 5 1.8 7L12 18l-6.5 3.5 1.8-7-5.3-5L9 9Z","check":"M3 12l6 6L21 5"};
 function svg(k){
  return '<svg viewBox="0 0 24 24" fill="'+(k==='home'||k==='play'?'currentColor':'none')+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[k]||paths.list)+'"/></svg>';
@@ -140,39 +142,31 @@ function requestArt(m,hero,callback){
  function start(){
  runningArt++;
  var timer,done=false,api=L.Api||{},tmdb=api.sources&&api.sources.tmdb;
- var method=tv(m)?'tv':'movie',source=m.source||screenSource||'tmdb';
+ var method=tv(m)?'tv':'movie';
  var mid=tmdbId(m);
  function finish(data){
  if(done)return;
- done=true;w.clearTimeout(timer);runningArt--;delete inflight[key];
- if(data)rememberArt(m,readArt(data));
+ done=true;w.clearTimeout(timer);runningArt--;if(inflight[key]===listeners)delete inflight[key];
+ if(data&&owner===root)rememberArt(m,readArt(data));
  listeners.forEach(function(fn){fn(artCache[key]||readArt(m))});
  pumpArt();
  }
- function full(){
- if(done)return;
- if(!hero||!api.full)return finish();
- try{api.full({id:m.id,method:method,source:source,url:m.url||'',card:m},finish,function(){finish()})}
- catch(e){finish()}
- }
+ // Artwork requests must never open full cards or write to Lampa's request cache.
+ function missing(){finish()}
  if(root!==owner)return finish();
  timer=w.setTimeout(function(){finish()},5000);
- if(!mid||!tmdb||!tmdb.get)return full();
+ if(!mid||!tmdb||!tmdb.get)return missing();
  var lang=artLanguage(),langs=lang==='en'?'en,null':lang+',en,null';
  try{
- tmdb.get(method+'/'+mid+'?append_to_response=images,external_ids&include_image_language='+langs,{},function(data){
- if(done)return;
- var art=readArt(data||{});
- if(art.wide.length||art.marks.length||art.imdb)finish(data);
- else full();
- },full,{life:86400000});
- }catch(e){full()}
+ tmdb.get(method+'/'+mid+'?append_to_response=images,external_ids&include_image_language='+langs,{},finish,missing,false);
+ }catch(e){missing()}
  }
  if(hero)artQueue.unshift(start);else artQueue.push(start);
  pumpArt();
 }
 // Only search for catalog entries. An alternate title must match the TMDB ID.
 function lookupArtId(m,cb){
+ var owner=root;
  var title=m.original_name||m.original_title,year=String(m.first_air_date||m.release_date||m.year||'').slice(0,4);
  var mid=tmdbId(m),kind=tv(m)?'series':'movie',base='https://v3-cinemeta.strem.io/';
  if(!mid||!w.XMLHttpRequest||typeof title!=='string'||!title||title.length>120||/[\\/\r\n]|\.(mkv|avi|mp4|mov|m4v|webm|m3u8)$/i.test(title)||!/^\d{4}$/.test(year))return;
@@ -182,7 +176,7 @@ function lookupArtId(m,cb){
  xhr.open('GET',base+path+'.json',true);
  xhr.timeout=4500;
  xhr.onload=function(){
- if(xhr.status===200)done(safe(function(){return JSON.parse(xhr.responseText)},{}));
+ if(owner===root&&api.enabled&&xhr.status===200)done(safe(function(){return JSON.parse(xhr.responseText)},{}));
  };
  xhr.send();
  }catch(e){}
@@ -330,7 +324,7 @@ function readData(a){
  var pc=Object.keys(records).map(function(k){return by[k]}).filter(function(m){return m&&pending(m)});
  var watch=unique(pc.concat(resume,hist.filter(function(m){return m&&m.id&&pending(m)}))).filter(function(m){return (prog[id(m)]||progress(m)).n<95});
  hot=unique(hot.concat(all));shows=unique(shows);
- return {watch:watch,hot:hot,shows:shows,prog:prog};
+ return {watch:watch,hot:hot,shows:shows,prog:prog,historyOnly:resume.length>0&&resume.length===all.length};
 }
 function summarize(m){
  var year=(m.release_date||m.first_air_date||'').slice(0,4);
@@ -355,17 +349,18 @@ function openCard(m,play,continuing){
  L.Activity.push({url:m.url||'',component:'full',id:m.id,method:tv(m)?'tv':'movie',card:m,source:m.source||screenSource||'tmdb'});
 }
 function onFull(e){
+ if(!api.enabled)return;
  if(e&&e.data&&e.data.movie&&(e.type==='complite'||e.type==='complete')){
  var movie=e.data.movie;
  rememberArt(movie,readArt(e.data));
  var scope=safe(function(){return e.object.activity.render(true)});
- if(scope)w.setTimeout(function(){captureArt(movie,scope[0]||scope)},450);
+ if(scope)w.setTimeout(function(){if(api.enabled)captureArt(movie,scope[0]||scope)},450);
  }
  if(!request||!e||!e.data||!e.data.movie||(e.type!=='complite'&&e.type!=='complete'))return;
  var req=request;request=null;
  if(id(e.data.movie)!==req.key)return;
  w.setTimeout(function(){
- if(Date.now()>req.until||active().component!=='full'||String(active().id)!==String(e.data.movie.id))return;
+ if(!api.enabled||Date.now()>req.until||active().component!=='full'||String(active().id)!==String(e.data.movie.id))return;
  var scope=$(e.object.activity.render());
  var b=scope.find('.full-start__button,.full-start-new__button,.view--play').filter(function(){return /^(смотреть|продолжить просмотр|watch|play|дивитися)$/i.test($.trim($(this).text()))&&this.offsetWidth>0}).first();
  if(b.length)b.trigger('hover:enter');
@@ -539,19 +534,9 @@ function refresh(){
  }
  try{
  var model=readData(a);
- if(!model.hot.length&&tries++<(model.watch.length?2:6)){timer=w.setTimeout(refresh,400);return}
- if(!model.hot.length&&!model.watch.length&&L.Api&&typeof L.Api.list==='function'){
- var done=false;
- function fallback(data){
- if(done||root||paused||!api.enabled||active().component!=='main'||active().activity!==a.activity)return;
- var current=enabled();if(current&&!homeController(current))return;
- done=true;model.hot=unique(list(data&&data.results));
- model.shows=model.hot.filter(tv);
- try{build(a,model)}catch(e){failed(e)}
- }
- w.setTimeout(function(){fallback(null)},3500);
- L.Api.list({url:'trending/all/week',page:1,source:'tmdb'},fallback,function(){fallback(null)});return;
- }
+ if((!model.hot.length||model.historyOnly)&&tries++<(model.watch.length?2:6)){timer=w.setTimeout(refresh,400);return}
+ // Let Lampa handle an empty catalog. Never start a second feed or mask errors.
+ if(!model.hot.length||model.historyOnly){revealHome();return}
  build(a,model);
  }catch(e){failed(e)}
 }
@@ -571,6 +556,7 @@ function prepareHome(a){
  waitTimer=w.setTimeout(revealHome,7000);
 }
 function schedule(){
+ if(!api.enabled)return;
  w.clearTimeout(timer);tries=0;
  if(active().component!=='main'){paused=false;close()}
  timer=w.setTimeout(refresh,32)
@@ -578,16 +564,29 @@ function schedule(){
 // Adapted from SashaSashok/lampa-continue-widget pc-0.15.js (4952c08).
 // Share saved positions with Pop Corn. Home playback does not require a full activity.
 function installResume(){
-        if(!L.Player||!$.event||!$.event.special||!d.addEventListener)return;
-        var external=!!w.lgTorrentResume,version='0.15',fileEpisodes={};
+        if(!L.Player||!d.addEventListener)return;
+        var fileEpisodes={},storage='lg_resume_v2',card,session,pending,busy,chosen;
+        // Observe native file rows without overriding templates or playback methods.
         L.Listener.follow('torrent_file',function(e){
-            if(!e)return;
-            if(e.type==='list_open')fileEpisodes={};
-            if(e.type!=='render'||!e.element)return;
-            var src=stream(e.element.url),ep=episodeInfo(e.element);
+            if(!api.enabled||!e)return;
+            if(e.type==='list_open'){
+                fileEpisodes={};chosen=null;
+                if(!busy&&e.params&&key(e.params.movie))card={movie:e.params.movie,k:key(e.params.movie)};
+            }
+            if(!e.element||!e.item)return;
+            var node=e.item[0]||e.item,file=e.element;
+            if(e.type==='onenter'&&node.nodeType===1)return capture(node);
+            if(e.type!=='render')return;
+            var src=stream(file.url),ep=episodeInfo(file);
             if(src&&ep)fileEpisodes[identity(src)]=ep;
+            if(node.nodeType!==1)return;
+            node.puStream=src;
+            if(typeof file.path==='string')node.puPath=basename(file.path);
+            if(/^\d+$/.test(file.id))node.puIndex=+file.id;
         });
-        var storage = 'lg_resume_v2', card, session, pending, bypass, manualUntil = 0;
+        stopResume=function(){
+            busy=pending=chosen=card=session=null;fileEpisodes={};release(flow);
+        };
         function key(m){return m&&m.id?id(m):''}
         function records() {
             try { return list(JSON.parse(w.localStorage.getItem(storage))).filter(function(r){return r&&r.k}); }
@@ -611,9 +610,6 @@ function installResume(){
             var i = /(?:^|&)index=(\d+)(?:&|$)/.exec(m[2]);
             if (h && i) return {hash:h[1].toLowerCase(),index:+i[1],file:basename(m[1])};
         }
-        // Keep only public tracker endpoints, never account URLs or query strings.
-        var magnets = {};
-        var sources = {}, lastSource, chosen, busy;
         function note(msg) {
             if (L.Noty && L.Noty.show) L.Noty.show('Peach UI ' + api.version + ' · ' + msg);
         }
@@ -624,85 +620,11 @@ function installResume(){
             try { path = decodeURIComponent(path); } catch (ignore) {}
             return clean(path.split('/').pop());
         }
-        function remember(o) {
-            var obj = o && (o.object || o);
-            var uri = obj && (obj.MagnetUri || obj.Link || obj.link);
-            if (typeof uri !== 'string' || !/^(magnet:\?|https?:\/\/)/i.test(uri)) return;
-            var match = /[?&]xt=urn:btih:([a-f0-9]{40})(?:&|$)/i.exec(uri);
-            lastSource = {uri:uri,at:Date.now(),server:serverSettings()};
-            if (match) {
-                var hash = match[1].toLowerCase();
-                sources[hash] = lastSource;
-                magnets[hash] = publicTrackers(uri);
-            }
-            return lastSource;
-        }
-        // Keep original torrent links only in memory. Associate links with confirmed hashes.
-        function hook(api,name,wrap) {
-            if (!api || typeof api[name] !== 'function') return;
-            var old = api[name];
-            try { api[name] = wrap(old); } catch (ignore) {}
-        }
-        if(!external)hook(L.Torrent,'start',function (old) {
-            return function (o) {
-                if (!busy) { release(flow); chosen = null; pending = null; remember(o); }
-                return old.apply(this,arguments);
-            };
-        });
-        if(!external)hook(L.Torserver,'hash',function (old) {
-            return function (o,done) {
-                var source = remember(o);
-                if (source && typeof done === 'function') {
-                    arguments[1] = function (data) {
-                        var hash = String(data && data.hash || data || '').toLowerCase();
-                        if (/^[a-f0-9]{40}$/.test(hash)) {
-                            sources[hash] = source;
-                            magnets[hash] = publicTrackers(source.uri);
-                        }
-                        return done.apply(this,arguments);
-                    };
-                }
-                return old.apply(this,arguments);
-            };
-        });
-        hook(L.Torserver,'files',function (old) {
-            return function (hash,done) {
-                var job = busy;
-                if (job && job.hash === String(hash).toLowerCase() && typeof done === 'function') {
-                    arguments[1] = function (data) {
-                        if (job===busy && flow) stats(flow,data);
-                        var files = data && (data.file_stats || data);
-                        if (busy === job && Array.isArray(files)) files.forEach(function (f) {
-                            if (f && +f.id === job.index && typeof f.path === 'string') job.file = basename(f.path);
-                        });
-                        return done.apply(this,arguments);
-                    };
-                }
-                return old.apply(this,arguments);
-            };
-        });
         function rowName(el) {
             var title = el.querySelector('[class*="__title"],[class*="__name"]');
             return clean((title || el).textContent);
         }
         var rows = '.modal .selector, .selectbox .selector, .torrent-serial.selector, .torrent-file.selector, .pc-episode';
-        // Bind template data to its actual row without changing playlist order.
-        if(!external)hook(L.Template,'get',function (old) {
-            return function (name,data) {
-                var result = old.apply(this,arguments);
-                if (/^torrent_file(_serial)?$/.test(name) && result && typeof result !== 'string') {
-                    var node = result.nodeType ? result : result[0];
-                    if (node && node.nodeType === 1) {
-                        var obj = data || {}, f = obj.file || obj;
-                        node.pcStream = stream(obj.url || f.url || '');
-                        if (typeof f.path === 'string') node.pcPath = basename(f.path);
-                        if (f.path && /^\d+$/.test(f.id)) node.pcIndex = +f.id;
-                        $(node).addClass('pc-episode');
-                    }
-                }
-                return result;
-            };
-        });
         function stem(str) {
             return clean(str).replace(/\.(mkv|avi|mp4|mov|ts|m4v|webm)$/i,'').replace(/[._\s]+/g,' ');
         }
@@ -724,12 +646,12 @@ function installResume(){
             return {list:list,names:names,sig:list.length+':'+sig};
         }
         function capture(el) {
-            if ((!busy && (!lastSource || Date.now()-lastSource.at > 180000)) || !$(el).is(rows)) return;
+            if (!$(el).is(rows)) return;
             var view = snapshot(), pos = view.list.indexOf(el), name = view.names[pos];
             if (!name || name.length >= 300 || /https?:|magnet:|[?&]/i.test(name)) return;
-            if (!el.pcStream && !$(el).is('.torrent-serial,.torrent-file,.pc-episode') && view.list.length < 2) return;
+            if (!el.puStream && !$(el).is('.torrent-serial,.torrent-file,.pc-episode') && view.list.length < 2) return;
             chosen = {name:name,at:Date.now(),pos:pos,sig:view.sig};
-            if (busy) { busy = null; release(flow); }
+            if (busy) { busy = pending = null; release(flow); }
         }
         function publicTrackers(uri) {
             var out = [];
@@ -829,18 +751,6 @@ function installResume(){
             }
         }
         var cache=L.Torserver && L.Torserver.cache;
-        hook(L.Torserver,'cache',function(old){
-            return function(hash,done){
-                var f=flow;
-                if (f && f.layer && String(hash).toLowerCase()===f.target.id.split(':')[0] && typeof done==='function') {
-                    arguments[1]=function(data){
-                        stats(f,data);
-                        return done.apply(this,arguments);
-                    };
-                }
-                return old.apply(this,arguments);
-            };
-        });
         function pollCache(f) {
             if (!f.layer || flow!==f || typeof cache!=='function' || f.percent===100) return;
             function later(){if(f.layer && flow===f) w.setTimeout(function(){pollCache(f);},900);}
@@ -935,17 +845,13 @@ function installResume(){
                 else if (typeof c.back === 'function') c.back();
             },0);
         }
-        hook(L.Controller,'toggle',function (old) {
-            return function (name) {
-                var result = old.apply(this,arguments), f = flow;
-                if (f && f.started && /^(modal|selectbox|select)$/.test(name)) returning(f);
-                return result;
-            };
-        });
+        returnFromPlayer=function(name){
+            if(flow&&flow.started&&/^(modal|selectbox|select)$/.test(name))returning(flow);
+        };
         if (L.Player.listener && L.Player.listener.follow) {
             L.Player.listener.follow('destroy',function () {
                 var f = flow;
-                if(external)session=null;
+                session=null;
                 if (!f) return;
                 if (pending===f.target) pending=null;
                 if (!f.started) return release(f);
@@ -962,7 +868,7 @@ function installResume(){
             if (!flow.started) { busy = pending = null; release(flow); }
         },true);
         function track(e) {
-            if(external&&!flow&&!pending&&!session)return;
+            if(!api.enabled||(w.lgTorrentResume&&!flow&&!pending&&!session))return;
             if (e.type==='playing' || e.type==='timeupdate' || (e.type==='canplay' && e.target.paused===false)) playback(e);
             var v = e.target;
             if (!v || v.tagName !== 'VIDEO') return;
@@ -986,7 +892,7 @@ function installResume(){
                     r.label = prev.label; r.pos = prev.pos; r.sig = prev.sig;
                 }
                 chosen = null;
-                r.trackers = magnets[r.hash] || (prev && prev.hash === r.hash && prev.trackers) || '';
+                r.trackers = (prev && prev.hash === r.hash && prev.trackers) || '';
                 r.server = serverSettings();
                 session = {v:v,id:id,r:r,last:0};
             }
@@ -1023,25 +929,14 @@ function installResume(){
         ['loadedmetadata','loadeddata','canplay','playing','timeupdate','seeked','pause','ended'].forEach(function (name) {
             d.addEventListener(name, track, true);
         });
-        function normal(el, event) {
-            bypass = true;
-            try { $(el).trigger(event); } finally { bypass = false; }
-        }
-        function resume(el,event,r) {
-            if (busy) return;
-            if (!L.Torrent || typeof L.Torrent.start !== 'function') {
-                note('N1 · Нет штатного запуска Torrent.start');
-                return normal(el,event);
-            }
+        function resume(r) {
             var movie = card.movie, title = movie.title || movie.name || '';
-            var src = sources[r.hash];
-            var original = src && src.server === serverSettings() && src.uri;
-            var uri = original || 'magnet:?xt=urn:btih:' + r.hash + publicTrackers(r.trackers);
+            var uri = 'magnet:?xt=urn:btih:' + r.hash + publicTrackers(r.trackers);
             var obj = {Title:title,title:title,Link:uri,MagnetUri:/^magnet:/i.test(uri) ? uri : '',InfoHash:r.hash};
             var ticket = busy = {hash:r.hash,index:r.index,file:r.file}, start = Date.now(), previous = $(rows).toArray();
             var target = pending = {id:identity(r),k:r.k,time:r.time,attempts:0};
             var transition = begin(target);
-            if(!el)transition.home=L.Activity.active().activity;
+            transition.home=L.Activity.active().activity;
             function stop(msg) {
                 if (busy !== ticket) return;
                 busy = null;
@@ -1051,24 +946,24 @@ function installResume(){
             }
             function inspect() {
                 if (busy !== ticket) return;
-                if ((el&&!d.contains(el)) || current() !== r.k || serverSettings() !== r.server) return stop();
+                if (current() !== r.k || serverSettings() !== r.server) return stop();
                 var view = snapshot(), count = 0, byId = [], found = [], labels = [], episodes = [], saved = [];
                 view.list.forEach(function (node,i) {
                     if (previous.indexOf(node) >= 0) return;
                     count++;
                     var name = view.names[i], file = ticket.file || '';
-                    if (node.pcStream) {
-                        if (identity(node.pcStream) === identity(r)) byId.push(node);
+                    if (node.puStream) {
+                        if (identity(node.puStream) === identity(r)) byId.push(node);
                         return;
                     }
-                    if (typeof node.pcIndex === 'number') {
-                        if (node.pcIndex === r.index) byId.push(node);
+                    if (typeof node.puIndex === 'number') {
+                        if (node.puIndex === r.index) byId.push(node);
                         return;
                     }
-                    if (file && (node.pcPath === file || stem(basename(name)) === stem(file))) found.push(node);
+                    if (file && (node.puPath === file || stem(basename(name)) === stem(file))) found.push(node);
                     if (r.label && name === r.label) {
                         if (r.sig === view.sig && r.pos === i && view.list.length > 1) saved.push(node);
-                        if (node.pcPath || $(node).is('.torrent-serial,.torrent-file,.pc-episode') || episode(name)) labels.push(node);
+                        if (node.puPath || $(node).is('.torrent-serial,.torrent-file,.pc-episode') || episode(name)) labels.push(node);
                     }
                     if (episode(file) && episode(file) === episode(name)) episodes.push(node);
                 });
@@ -1102,50 +997,19 @@ function installResume(){
             var r=recordFor(movie,saved);
             if(!valid(r)||!L.Torrent||typeof L.Torrent.start!=='function')return false;
             card={movie:movie,k:r.k};
-            resume(null,null,r);
+            resume(r);
             return true;
         };
         function valid(r){
             return r&&r.server===serverSettings()&&L.Torserver&&/^[a-f0-9]{40}$/.test(r.hash)&&
                 typeof r.index==='number'&&r.index>=0&&r.index%1===0&&isFinite(r.time)&&r.time>0;
         }
-        if(external)return;
-        L.Listener.follow('full', function (e) {
-            if (e.type !== 'complite' && e.type !== 'complete') return;
-            var m = e.data && e.data.movie;
-            if (!key(m)) return;
-            card = {movie:m,k:key(m),logos:e.data.images && e.data.images.logos};
-            var root = $(e.object.activity.render());
-            var buttons = root.find('.full-start__button, .full-start-new__button, .view--torrent, .view--play');
-            var exact = buttons.filter(function () { return $.trim($(this).text()).toLowerCase() === 'смотреть'; });
-            (exact.length ? exact : buttons.filter('.view--torrent')).each(function () {
-                if (!this.lgResumeKey) $(this).on('hover:long.lgResume hover:enter.lgResume', function () {});
-                this.lgResumeKey = key(m);
-            });
+        // Native detail buttons retain Lampa's original click and long-press behavior.
+        L.Listener.follow('full',function(e){
+            if(!api.enabled||!e||(e.type!=='complite'&&e.type!=='complete'))return;
+            var m=e.data&&e.data.movie;
+            if(key(m))card={movie:m,k:key(m)};
         });
-        ['hover:enter','hover:long','click'].forEach(function (name) {
-            var hook = $.event.special[name] || ($.event.special[name] = {});
-            var old = hook.preDispatch;
-            hook.preDispatch = function (ev) {
-                if (old && old.apply(this, arguments) === false) return false;
-                if (!bypass && !this.lgResumeKey && (name === 'hover:enter' || name === 'click') && this.nodeType === 1) capture(this);
-                if (bypass || !this.lgResumeKey || !card || this.lgResumeKey !== card.k) return;
-                var r = find(card.k);
-                if(!valid(r)||current()!==r.k)return;
-                ev.preventDefault();
-                ev.stopImmediatePropagation();
-                if (name === 'hover:long') {
-                    release(flow);
-                    busy = pending = null;
-                    manualUntil = Date.now() + 700;
-                    normal(this,'hover:enter');
-                } else if (Date.now() >= manualUntil) resume(this,name,r);
-                return false;
-            };
-        });
-        w.lgTorrentResume=true;
-        w.lgTorrentResumeVersion = version;
-
 }
 
 /* Bundled Inter variable font, Latin and Cyrillic subsets.
@@ -1249,27 +1113,53 @@ function init(){
  C=L.Controller;if(!C||!C.add||!C.toggle||!L.Activity)return;
  style=d.createElement('style');style.textContent=".pu-wait{opacity:0!important;transition:none!important}#peach-ui{position:fixed;inset:0;top:0;left:0;width:100vw;height:100vh;overflow:hidden;background:#41413f;color:white;z-index:90;font:500 1vw/1.26 PeachInter,Inter,-apple-system,BlinkMacSystemFont,Arial,sans-serif}\n#peach-ui *{box-sizing:border-box}\n#peach-ui .pu-scene{position:absolute;width:100%;top:0;transition:transform .32s ease-out}\n#peach-ui .pu-hero{position:relative;width:100%;height:100vh;overflow:hidden;background:#16212a center/cover no-repeat;transition:transform .32s ease-out}\n#peach-ui .pu-hero:before{content:\"\";position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(transparent,rgba(0,0,0,.59)),linear-gradient(65deg,rgba(0,0,0,.38),transparent 62%)}\n#peach-ui .pu-copy{position:absolute;left:3.854167vw;top:38.611111vh;width:53.125vw;color:white;text-shadow:0 2px 6px #0007}\n#peach-ui .pu-logo{height:7.592593vh;width:100%;display:flex;align-items:center;font-size:3.541667vw;text-transform:uppercase;letter-spacing:1.041667vw;font-weight:600;line-height:1.19}\n#peach-ui .pu-meta,#peach-ui .pu-note,#peach-ui .pu-desc{position:absolute;left:0;font-size:1.25vw;line-height:1.21;font-weight:600}\n#peach-ui .pu-desc{width:34vw;color:#e8eaed;font-weight:400;margin:0;height:5.925926vh;line-height:2.962963vh}\n#peach-ui .pu-limit{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n#peach-ui .pu-actions,#peach-ui .pu-track,#peach-ui .pu-btn,#peach-ui .pu-home,#peach-ui .pu-link,#peach-ui .pu-head{display:flex;align-items:center}\n#peach-ui .pu-actions{position:absolute;top:29.074074vh;left:0}\n#peach-ui .pu-btn,#peach-ui .pu-home,#peach-ui .pu-link{cursor:pointer;background:rgba(9,10,13,.72);color:white;border-radius:4em;font-size:1.354167vw;font-weight:700;justify-content:center;min-width:3.645833vw;height:3.645833vw;margin-right:1.041667vw;text-shadow:none}\n#peach-ui .pu-btn:first-child{padding:0 1.4vw}\n#peach-ui svg{width:1.15em;height:1.15em;flex:none}\n#peach-ui .pu-btn:first-child svg,#peach-ui .pu-home svg{margin-right:.48em}\n#peach-ui .pu-home{position:absolute;top:5.2vh;left:3.6vw;background:rgba(30,31,34,.59);font-size:1.354167vw;height:2.91667vw;padding:0 1em 0 .76em}\n#peach-ui .pu-dots{position:absolute;top:79.166667vh;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.5);border-radius:1em;padding:.495vw .39vw;display:flex}\n#peach-ui .pu-dots i{width:.5em;height:.5em;margin:0 .31em;border-radius:1em;background:#ffffff69}\n#peach-ui .pu-dots .pu-here{width:1.46em;background:white}\n#peach-ui .pu-shelf{position:absolute;top:81.481481vh;left:0;width:100%;padding:0 3.854167vw}\n#peach-ui.pu-down .pu-hero{transform:translateY(-10.833333vh)}\n#peach-ui .pu-hero:after{content:\"\";position:absolute;left:0;bottom:0;width:100%;height:12.5vh;background:#41413f;transform:translateY(101%);transition:transform .32s ease-out}\n#peach-ui.pu-down .pu-hero:after{transform:translateY(0)}\n#peach-ui .pu-row{height:19.1vw}\n#peach-ui .pu-top{height:26.4vw}\n#peach-ui .pu-heading{font-size:1.666667vw;line-height:2.03125vw;font-weight:700;margin-bottom:1.354167vw}\n#peach-ui .pu-track{transition:transform .2s ease-out}\n#peach-ui .pu-tile{background:#292c30 center/cover no-repeat;position:relative;flex:none;cursor:pointer;width:16.5625vw;height:11.875vw;margin-right:1.979167vw;overflow:hidden;border-radius:1.04em}\n#peach-ui .pu-top .pu-tile{width:13.6vw;height:19.2vw}\n#peach-ui .pu-caption{position:absolute;bottom:0;left:0;width:100%;padding:3vw .833333vw 1.25vw;background:linear-gradient(transparent,rgba(0,0,0,.8));font-weight:700;font-size:1.145833vw;line-height:1.21}\n#peach-ui .pu-sub{display:flex;align-items:center;font-size:.989583vw;margin-top:.3125vw;font-weight:500}\n#peach-ui .pu-rank{position:absolute;left:.2em;top:.03em;font-size:3.98em;font-weight:800;text-shadow:0 2px 8px #0009}\n#peach-ui .pu-bar{display:inline-block;width:6.04167vw;vertical-align:middle;background:rgba(255,255,255,.32);height:.260417vw;border-radius:.16vw;overflow:hidden;margin-right:.9375vw}\n#peach-ui .pu-bar i{display:block;height:100%;background:white}\n#peach-ui .pu-tile .pu-bar{position:absolute;bottom:.416667vw;left:.833333vw;width:calc(100% - 1.666667vw)}\n#peach-ui .pu-mask{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.19)}\n#peach-ui .pu-menu{position:absolute;left:1.66em;top:3vh;width:19.5em;background:rgba(50,49,47,.97);border-radius:2.35em;padding:.72em;box-shadow:0 .45em 1.75em #0005}\n#peach-ui .pu-head{margin:.65em .55em 1.62em;font-size:1.15em}\n#peach-ui .pu-avatar,#peach-ui .pu-link span{width:1.9em;height:1.9em;margin-right:.58em;border-radius:50%;background:#ffffff26;display:flex;align-items:center;justify-content:center;flex:none}\n#peach-ui .pu-avatar{background:#78a3cc}\n#peach-ui .pu-head time{margin-left:auto;color:#ddd}\n#peach-ui .pu-link{background:none;font-size:1.22em;height:2.94em;justify-content:flex-start;padding:0 .55em;margin:0}\n#peach-ui .pu-link b,#peach-ui .pu-user{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:11em}\n#peach-ui .pu-user{max-width:8em}\n#peach-ui .pu-on{color:#14151a;background-color:white}\n#peach-ui .pu-on span{background:#0001}\n#peach-ui .pu-tile.pu-on{color:white;background-color:#292c30;transform:scale(1.075);box-shadow:0 0 0 .15em white;z-index:2}\n@media(prefers-reduced-motion:reduce){#peach-ui .pu-scene,#peach-ui .pu-hero,#peach-ui .pu-hero:after,#peach-ui .pu-track{transition:none}}\n#peach-ui .pu-logo img{display:block;position:static;transform:none;width:100%;height:100%;max-width:32vw;max-height:7.592593vh;object-fit:contain;object-position:left center;margin:0}\n#peach-ui .pu-meta{top:9.537037vh;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}\n#peach-ui .pu-desc{top:14.259259vh}\n#peach-ui .pu-note{top:22.777778vh}\n#peach-ui .pu-sub svg{width:.78125vw;height:.78125vw;margin-right:.520833vw}\n#peach-ui .pu-btn:first-child svg{width:1.302083vw;height:1.302083vw;margin-right:.677083vw}\n#peach-ui .pu-btn:nth-child(4):not(.pu-on){background:transparent}\n#peach-ui .pu-caption .pu-limit{white-space:nowrap;display:block;text-overflow:ellipsis}\n"+interFonts();d.head.appendChild(style);
  api.enabled=true;
- api.disable=function(){api.enabled=false;close();if(enabled()==='peach_ui')C.toggle('content')};
+ api.disable=function(){
+ api.enabled=false;w.clearTimeout(timer);request=null;artQueue=[];inflight={};
+ if(stopResume)stopResume();
+ close();if(enabled()==='peach_ui')C.toggle('content');
+ };
  api.enable=function(){paused=false;api.enabled=true;schedule()};
+ // Local extensions can be disabled or removed before the app reloads.
+ function localEntry(items){
+ return list(items).filter(function(p){
+ var url=typeof p==='string'?p:p&&p.url;
+ return typeof url==='string'&&url.split(/[?#]/)[0].replace(/^https?:/,'')===scriptUrl;
+ })[0];
+ }
+ if(scriptUrl&&L.Storage&&L.Storage.listener&&L.Storage.listener.follow){
+ var installed=localEntry(safe(function(){return L.Storage.get('plugins',[])},[]));
+ function activeEntry(entry){return !!entry&&(typeof entry==='string'||Number(entry.status)===1)}
+ var wasActive=activeEntry(installed);
+ if(installed&&!wasActive)api.disable();
+ if(installed)L.Storage.listener.follow('change',function(e){
+ if(!e||e.name!=='plugins'||!Array.isArray(e.value))return;
+ var nowActive=activeEntry(localEntry(e.value));
+ if(nowActive===wasActive)return;
+ wasActive=nowActive;
+ if(nowActive)api.enable();else api.disable();
+ });
+ }
  L.Listener.follow('activity',function(e){
- if(!e)return;
+ if(!api.enabled||!e)return;
  if(e.type==='start'&&e.component==='main')paused=false;
  if(e.type==='init'||e.type==='start')prepareHome(e.object||active());
  if(e.type==='start'||e.type==='active'||e.type==='complite'||e.type==='complete'||e.type==='end'||e.type==='destroy')schedule()
  });
  // On TV, Lampa switches from content to items_line inside the content toggle.
  if(C.listener&&C.listener.follow)C.listener.follow('toggle',function(e){
+ if(!api.enabled)return;
+ if(e&&returnFromPlayer)returnFromPlayer(e.name);
  if(e&&!homeController(e.name)&&e.name!=='peach_ui')revealHome();
  if(e&&homeController(e.name)&&api.enabled&&!paused&&!root&&active().component==='main'){prepareHome(active());schedule()}
  });
  L.Listener.follow('full',onFull);
  if(L.Listener.on)L.Listener.on('state:changed',function(e){
- if(e&&e.reason==='profile'){api.disable();paused=false;api.enable()}
+ if(api.enabled&&e&&e.reason==='profile'){api.disable();paused=false;api.enable()}
  });
  try{installResume()}catch(err){if(w.console)w.console.warn('Peach UI: resume unavailable',err)}
  prepareHome(active());
  schedule();
- safe(function(){L.Noty.show('Peach UI '+api.version+' запущен',{time:5000})});
+ if(api.enabled)safe(function(){L.Noty.show('Peach UI '+api.version+' запущен',{time:5000})});
 }
 function boot(){
  L=w.Lampa;$=w.jQuery||w.$;
