@@ -1,8 +1,8 @@
-// Peach UI 0.1.1 — Lampa TV. No external dependencies.
+// Peach UI 0.1.2 — Lampa TV. No external dependencies.
 (function(w,d){
 'use strict';
 if(w.PeachUI)return;
-var api=w.PeachUI={version:'0.1.1'}, L,$,C,root,screen,style,paused=false;
+var api=w.PeachUI={version:'0.1.2'}, L,$,C,root,screen,style,paused=false;
 var paths={"home":"M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z","next":"M8 4l8 8-8 8","play":"M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z","plus":"M12 3v18M3 12h18","info":"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3","search":"M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6","movie":"M2 4h20v16H2ZM6 4v16M18 4v16M2 9h4M2 15h4M18 9h4M18 15h4","tv":"M2 5h20v13H2ZM8 22h8","heart":"M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z","history":"M2 11a10 10 0 1 1 2 7M2 5v6h6M12 7v6l4 2","settings":"M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z","list":"M3 5h18M3 12h18M3 19h18","star":"M12 2l3 7 7 .5-5.3 5 1.8 7L12 18l-6.5 3.5 1.8-7-5.3-5L9 9Z","check":"M3 12l6 6L21 5"};
 function svg(k){
  return '<svg viewBox="0 0 24 24" fill="'+(k==='home'||k==='play'?'currentColor':'none')+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[k]||paths.list)+'"/></svg>';
@@ -103,7 +103,7 @@ function getMenu(){
 }
 function build(a,model){
  var watch=model.watch,hot=model.hot,hero=unique(watch.slice(0,1).concat(hot)).slice(0,5);
- if(!hero.length)return;
+ if(!hero.length){failure('нет карточек для главной');return}
  var rows=[],h=0,r=-1,c=0,index=-1,mask,menu,entries=[],buttons=[],last;
  function add(title,items,top){
  if(items.length)rows.push({title:title,items:items,top:top,tiles:[]});
@@ -222,7 +222,15 @@ function build(a,model){
  C.add('peach_ui',{toggle:function(){if(!root)return;paint();if(C.collectionSet&&C.collectionFocus){C.collectionSet($(root));C.collectionFocus($(proxy),$(root))}},left:function(){move(-1,0)},right:function(){move(1,0)},up:function(){move(0,-1)},down:function(){move(0,1)},enter:ok,back:back,gone:function(){close()}});
  C.toggle('peach_ui');
 }
-var timer=0,tries=0;
+var timer=0,tries=0,reported=false;
+function failure(message,error){
+ if(w.console)w.console.warn('Peach UI',message,error||'');
+ if(!reported){reported=true;note('Peach UI '+api.version+' — '+message)}
+}
+function failed(e){
+ close();if(enabled()==='peach_ui')C.toggle('content');
+ failure('не удалось открыть главную',e)
+}
 function refresh(){
  var a=active();
  if(a.component!=='main'){paused=false;close();return}
@@ -239,13 +247,13 @@ function refresh(){
  if(enabled()&&enabled()!=='content'&&enabled()!=='main')return;
  done=true;model.hot=unique(list(data&&data.results));
  model.shows=model.hot.filter(tv);
- build(a,model)
+ try{build(a,model)}catch(e){failed(e)}
  }
  w.setTimeout(function(){fallback(null)},3500);
  L.Api.list({url:'trending/all/week',page:1,source:'tmdb'},fallback,function(){fallback(null)});return;
  }
  build(a,model);
- }catch(e){close();if(enabled()==='peach_ui')C.toggle('content');if(w.console)w.console.warn('Peach UI',e)}
+ }catch(e){failed(e)}
 }
 function schedule(){
  w.clearTimeout(timer);tries=0;
@@ -264,6 +272,10 @@ function init(){
  if(e.type==='start'&&e.component==='main')paused=false;
  if(e.type==='start'||e.type==='active'||e.type==='complite'||e.type==='complete'||e.type==='end'||e.type==='destroy')schedule()
  });
+ // Lampa restarts content after loading the main feed and after closing menus.
+ if(C.listener&&C.listener.follow)C.listener.follow('toggle',function(e){
+ if(e&&e.name==='content'&&api.enabled&&!paused&&!root&&active().component==='main')schedule()
+ });
  L.Listener.follow('full',onFull);
  if(L.Listener.on)L.Listener.on('state:changed',function(e){
  if(e&&e.reason==='profile'){api.disable();paused=false;api.enable()}
@@ -273,7 +285,17 @@ function init(){
 function boot(){
  L=w.Lampa;$=w.jQuery||w.$;
  if(!L||!L.Listener||!$){if(attempts++<60)w.setTimeout(boot,250);return}
- if(w.appready)init();else w.Lampa.Listener.follow('app',function(e){if(e.type==='ready')init()});
+ if(w.appready||safe(function(){return L.Activity.active().component},''))init();
+ if(!style){
+ w.Lampa.Listener.follow('app',function(e){if(e.type==='ready')init()});
+ var checks=0;
+ function check(){
+ if(style)return;
+ if(w.appready||safe(function(){return L.Activity.active().component},''))init();
+ if(!style&&++checks<30)w.setTimeout(check,500)
+ }
+ w.setTimeout(check,500)
+ }
 }
 var attempts=0;boot();
 })(window,document);
