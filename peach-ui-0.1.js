@@ -1,8 +1,8 @@
-// Peach UI 0.1.0 — Lampa TV. No external dependencies.
+// Peach UI 0.1.1 — Lampa TV. No external dependencies.
 (function(w,d){
 'use strict';
 if(w.PeachUI)return;
-var api=w.PeachUI={version:'0.1.0'}, L,$,C,root,screen,style,paused=false;
+var api=w.PeachUI={version:'0.1.1'}, L,$,C,root,screen,style,paused=false;
 var paths={"home":"M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z","next":"M8 4l8 8-8 8","play":"M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z","plus":"M12 3v18M3 12h18","info":"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3","search":"M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6","movie":"M2 4h20v16H2ZM6 4v16M18 4v16M2 9h4M2 15h4M18 9h4M18 15h4","tv":"M2 5h20v13H2ZM8 22h8","heart":"M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z","history":"M2 11a10 10 0 1 1 2 7M2 5v6h6M12 7v6l4 2","settings":"M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z","list":"M3 5h18M3 12h18M3 19h18","star":"M12 2l3 7 7 .5-5.3 5 1.8 7L12 18l-6.5 3.5 1.8-7-5.3-5L9 9Z","check":"M3 12l6 6L21 5"};
 function svg(k){
  return '<svg viewBox="0 0 24 24" fill="'+(k==='home'||k==='play'?'currentColor':'none')+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[k]||paths.list)+'"/></svg>';
@@ -273,7 +273,7 @@ function init(){
 function boot(){
  L=w.Lampa;$=w.jQuery||w.$;
  if(!L||!L.Listener||!$){if(attempts++<60)w.setTimeout(boot,250);return}
- if(w.appready)init();else L.Listener.follow('app',function(e){if(e.type==='ready')init()});
+ if(w.appready)init();else w.Lampa.Listener.follow('app',function(e){if(e.type==='ready')init()});
 }
 var attempts=0;boot();
 })(window,document);
